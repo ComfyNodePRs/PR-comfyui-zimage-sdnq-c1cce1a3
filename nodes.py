@@ -276,16 +276,104 @@ def _resolve_lora_selection(lora_name: str, lora_source_custom: Optional[str]) -
     return ""
 
 
-def _infer_lora_rank(state_dict: Dict[str, torch.Tensor]) -> int:
-    ranks = set()
+def _load_lora_state(lora_path: str) -> Tuple[Dict[str, torch.Tensor], Dict[str, str]]:
+    if Path(lora_path).suffix.lower() == ".safetensors":
+        from safetensors.torch import load_file, safe_open
+
+        state_dict = load_file(lora_path)
+        metadata = {}
+        try:
+            with safe_open(lora_path, framework="pt", device="cpu") as handle:
+                metadata = handle.metadata() or {}
+        except Exception:
+            metadata = {}
+        return state_dict, metadata
+    return torch.load(lora_path, map_location="cpu"), {}
+
+
+def _lora_uses_kohya_format(state_dict: Dict[str, torch.Tensor]) -> bool:
+    for key in state_dict:
+        if key.endswith(".lora_down.weight") or key.endswith(".lora_up.weight"):
+            if key.startswith(("lora_unet_", "lora_te_", "lora_unet__", "lora_te__")):
+                return True
+    return False
+
+
+def _extract_metadata_alpha(metadata: Dict[str, str]) -> Optional[float]:
+    for key in ("ss_network_alpha", "network_alpha", "lora_alpha", "alpha"):
+        if key not in metadata:
+            continue
+        try:
+            alpha = float(metadata[key])
+        except (TypeError, ValueError):
+            continue
+        if alpha > 0:
+            return alpha
+    return None
+
+
+def _collect_lora_ranks(state_dict: Dict[str, torch.Tensor]) -> Dict[str, int]:
+    ranks = {}
     for key, value in state_dict.items():
         if key.endswith(".lora_down.weight") and value.ndim >= 2:
-            ranks.add(int(value.shape[0]))
+            base = key[: -len(".lora_down.weight")]
+            ranks[base] = int(value.shape[0])
     if not ranks:
         raise ValueError("LoRA weights do not contain any lora_down matrices.")
+    return ranks
+
+
+def _pad_lora_weight(weight: torch.Tensor, target_rank: int, dim: int) -> torch.Tensor:
+    if weight.shape[dim] == target_rank:
+        return weight
+    new_shape = list(weight.shape)
+    new_shape[dim] = target_rank
+    padded = weight.new_zeros(new_shape)
+    slices = tuple(slice(0, size) for size in weight.shape)
+    padded[slices] = weight
+    return padded
+
+
+def _normalize_lora_state(
+    state_dict: Dict[str, torch.Tensor],
+    metadata: Dict[str, str],
+) -> Tuple[Dict[str, torch.Tensor], int]:
+    normalized = dict(state_dict)
+    alpha_map: Dict[str, float] = {}
+    for key, value in list(normalized.items()):
+        if key.endswith(".alpha") and isinstance(value, torch.Tensor) and value.numel() == 1:
+            base = key[: -len(".alpha")]
+            alpha_map[base] = float(value.detach().cpu().item())
+            normalized.pop(key, None)
+
+    rank_map = _collect_lora_ranks(normalized)
+    ranks = sorted(set(rank_map.values()))
+    max_rank = max(ranks)
     if len(ranks) > 1:
-        raise ValueError(f"LoRA has mixed ranks: {sorted(ranks)}")
-    return ranks.pop()
+        _log_info(f"LoRA has mixed ranks {ranks}; padding to {max_rank}")
+
+    metadata_alpha = _extract_metadata_alpha(metadata)
+    if metadata_alpha is not None and not alpha_map:
+        _log_info(f"Using LoRA metadata alpha={metadata_alpha}")
+
+    for base, rank in rank_map.items():
+        alpha = alpha_map.get(base)
+        if alpha is None:
+            alpha = metadata_alpha if metadata_alpha is not None else float(rank)
+        scale = alpha / float(rank)
+
+        down_key = f"{base}.lora_down.weight"
+        up_key = f"{base}.lora_up.weight"
+
+        if down_key in normalized:
+            normalized[down_key] = _pad_lora_weight(normalized[down_key], max_rank, dim=0)
+        if up_key in normalized:
+            up_weight = _pad_lora_weight(normalized[up_key], max_rank, dim=1)
+            if scale != 1.0:
+                up_weight = up_weight * scale
+            normalized[up_key] = up_weight
+
+    return normalized, max_rank
 
 
 def _apply_lora(
@@ -317,16 +405,15 @@ def _apply_lora(
     if not Path(lora_path).exists():
         raise FileNotFoundError(f"LoRA not found: {lora_path}")
 
-    if Path(lora_path).suffix.lower() == ".safetensors":
-        from safetensors.torch import load_file
+    state_dict, metadata = _load_lora_state(lora_path)
 
-        state_dict = load_file(lora_path)
+    if _lora_uses_kohya_format(state_dict):
+        converted = dict(state_dict)
     else:
-        state_dict = torch.load(lora_path, map_location="cpu")
+        converted = convert_peft_lora_to_kohya_lora(state_dict)
 
-    converted = convert_peft_lora_to_kohya_lora(state_dict)
+    converted, lora_rank = _normalize_lora_state(converted, metadata)
     has_text_encoder = any("lora_te" in key for key in converted)
-    lora_rank = _infer_lora_rank(converted)
 
     pipeline = pipeline_bundle["pipeline"]
     network = create_network(
