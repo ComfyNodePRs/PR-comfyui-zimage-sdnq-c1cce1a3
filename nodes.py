@@ -90,6 +90,13 @@ def _list_diffusers_models() -> list[str]:
     return [_MANUAL_ENTRY] + sorted(paths)
 
 
+def _list_loras() -> list[str]:
+    entries = folder_paths.get_filename_list("loras")
+    if not entries:
+        return [_MANUAL_ENTRY]
+    return [_MANUAL_ENTRY] + entries
+
+
 def _list_controlnet_weights() -> list[str]:
     entries = folder_paths.get_filename_list("controlnet")
     if not entries:
@@ -247,28 +254,48 @@ def _resolve_lora_path(lora_source: str) -> str:
     return lora_source
 
 
+def _resolve_lora_selection(lora_name: str, lora_source_custom: Optional[str]) -> str:
+    custom = (lora_source_custom or "").strip()
+    if custom:
+        return _resolve_lora_path(custom)
+    if lora_name and lora_name != _MANUAL_ENTRY:
+        return _resolve_lora_path(lora_name)
+    return ""
+
+
+def _infer_lora_rank(state_dict: Dict[str, torch.Tensor]) -> int:
+    ranks = set()
+    for key, value in state_dict.items():
+        if key.endswith(".lora_down.weight") and value.ndim >= 2:
+            ranks.add(int(value.shape[0]))
+    if not ranks:
+        raise ValueError("LoRA weights do not contain any lora_down matrices.")
+    if len(ranks) > 1:
+        raise ValueError(f"LoRA has mixed ranks: {sorted(ranks)}")
+    return ranks.pop()
+
+
 def _apply_lora(
     pipeline_bundle: Dict[str, Any],
     state_key: str,
     lora_source: str,
     strength: float,
 ) -> Dict[str, Any]:
-    from .zimage.lora.lora_utils import merge_lora, unmerge_lora
+    from .zimage.lora.lora_utils import convert_peft_lora_to_kohya_lora, create_network
 
     lora_path = _resolve_lora_path(lora_source)
     lora_states = pipeline_bundle.setdefault("lora_states", {})
     prev_state = lora_states.get(state_key)
 
-    if prev_state and prev_state["path"]:
-        if prev_state["path"] == lora_path and prev_state["strength"] == strength:
+    if prev_state and prev_state["path"] == lora_path:
+        if prev_state["strength"] == strength:
             return pipeline_bundle
-        pipeline_bundle["pipeline"] = unmerge_lora(
-            pipeline_bundle["pipeline"],
-            prev_state["path"],
-            multiplier=prev_state["strength"],
-            device=pipeline_bundle["device"],
-            dtype=pipeline_bundle["dtype"],
-        )
+        prev_state["network"].set_multiplier(strength)
+        prev_state["strength"] = strength
+        return pipeline_bundle
+
+    if prev_state:
+        prev_state["network"].set_multiplier(0.0)
         lora_states[state_key] = None
 
     if not lora_path or strength == 0:
@@ -277,14 +304,43 @@ def _apply_lora(
     if not Path(lora_path).exists():
         raise FileNotFoundError(f"LoRA not found: {lora_path}")
 
-    pipeline_bundle["pipeline"] = merge_lora(
-        pipeline_bundle["pipeline"],
-        lora_path,
+    if Path(lora_path).suffix.lower() == ".safetensors":
+        from safetensors.torch import load_file
+
+        state_dict = load_file(lora_path)
+    else:
+        state_dict = torch.load(lora_path, map_location="cpu")
+
+    converted = convert_peft_lora_to_kohya_lora(state_dict)
+    has_text_encoder = any("lora_te" in key for key in converted)
+    lora_rank = _infer_lora_rank(converted)
+
+    pipeline = pipeline_bundle["pipeline"]
+    network = create_network(
         multiplier=strength,
-        device=pipeline_bundle["device"],
-        dtype=pipeline_bundle["dtype"],
+        network_dim=lora_rank,
+        network_alpha=float(lora_rank),
+        text_encoder=pipeline.text_encoder,
+        transformer=pipeline.transformer,
     )
-    lora_states[state_key] = {"path": lora_path, "strength": strength}
+    network.apply_to(
+        pipeline.text_encoder,
+        pipeline.transformer,
+        apply_text_encoder=has_text_encoder,
+        apply_unet=True,
+    )
+    network.to(device=pipeline_bundle["device"], dtype=pipeline_bundle["dtype"])
+    info = network.load_state_dict(converted, strict=False)
+    if info.missing_keys:
+        _log_info(f"LoRA missing keys: {len(info.missing_keys)}")
+    if info.unexpected_keys:
+        _log_info(f"LoRA unexpected keys: {len(info.unexpected_keys)}")
+
+    lora_states[state_key] = {
+        "path": lora_path,
+        "strength": strength,
+        "network": network,
+    }
     return pipeline_bundle
 
 
@@ -799,10 +855,22 @@ class ZImageSDNQLoRAApply:
         return {
             "required": {
                 "pipeline": ("ZIMAGE_PIPELINE",),
-                "lora_source": ("STRING", {"default": ""}),
+                "lora_name": (
+                    _list_loras(),
+                    {
+                        "default": _MANUAL_ENTRY,
+                        "tooltip": "LoRA file from models/loras. Use <manual> to provide a custom path.",
+                    },
+                ),
                 "strength": ("FLOAT", {"default": 1.0, "min": -5.0, "max": 5.0, "step": 0.05}),
                 "enabled": ("BOOLEAN", {"default": True}),
-            }
+            },
+            "optional": {
+                "lora_source_custom": (
+                    "STRING",
+                    {"default": "", "multiline": False, "tooltip": "Overrides lora_name when set."},
+                )
+            },
         }
 
     RETURN_TYPES = ("ZIMAGE_PIPELINE",)
@@ -813,12 +881,14 @@ class ZImageSDNQLoRAApply:
     def apply(
         self,
         pipeline: Dict[str, Any],
-        lora_source: str,
+        lora_name: str,
         strength: float,
         enabled: bool,
+        lora_source_custom: Optional[str] = None,
     ):
         if not enabled:
             strength = 0.0
+        lora_source = _resolve_lora_selection(lora_name, lora_source_custom)
         pipeline = _apply_lora(pipeline, self._state_key, lora_source, strength)
         return (pipeline,)
 
@@ -832,10 +902,22 @@ class ZImageSDNQControlLoRAApply:
         return {
             "required": {
                 "pipeline": ("ZIMAGE_CONTROL_PIPELINE",),
-                "lora_source": ("STRING", {"default": ""}),
+                "lora_name": (
+                    _list_loras(),
+                    {
+                        "default": _MANUAL_ENTRY,
+                        "tooltip": "LoRA file from models/loras. Use <manual> to provide a custom path.",
+                    },
+                ),
                 "strength": ("FLOAT", {"default": 1.0, "min": -5.0, "max": 5.0, "step": 0.05}),
                 "enabled": ("BOOLEAN", {"default": True}),
-            }
+            },
+            "optional": {
+                "lora_source_custom": (
+                    "STRING",
+                    {"default": "", "multiline": False, "tooltip": "Overrides lora_name when set."},
+                )
+            },
         }
 
     RETURN_TYPES = ("ZIMAGE_CONTROL_PIPELINE",)
@@ -846,12 +928,14 @@ class ZImageSDNQControlLoRAApply:
     def apply(
         self,
         pipeline: Dict[str, Any],
-        lora_source: str,
+        lora_name: str,
         strength: float,
         enabled: bool,
+        lora_source_custom: Optional[str] = None,
     ):
         if not enabled:
             strength = 0.0
+        lora_source = _resolve_lora_selection(lora_name, lora_source_custom)
         pipeline = _apply_lora(pipeline, self._state_key, lora_source, strength)
         return (pipeline,)
 
