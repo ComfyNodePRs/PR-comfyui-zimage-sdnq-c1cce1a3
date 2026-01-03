@@ -1,0 +1,318 @@
+{
+  "id": "ebfd12bb-1c04-4e0d-b64e-9f964c66c833",
+  "revision": 0,
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ZImageSDNQPipelineLoader",
+      "pos": [
+        -520,
+        -280
+      ],
+      "size": [
+        340,
+        220
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model_source",
+          "type": "COMBO",
+          "widget": {
+            "name": "model_source"
+          },
+          "link": null
+        },
+        {
+          "name": "precision",
+          "type": "COMBO",
+          "widget": {
+            "name": "precision"
+          },
+          "link": null
+        },
+        {
+          "name": "device",
+          "type": "STRING",
+          "widget": {
+            "name": "device"
+          },
+          "link": null
+        },
+        {
+          "name": "dtype",
+          "type": "STRING",
+          "widget": {
+            "name": "dtype"
+          },
+          "link": null
+        },
+        {
+          "name": "quantized_matmul",
+          "type": "COMBO",
+          "widget": {
+            "name": "quantized_matmul"
+          },
+          "link": null
+        },
+        {
+          "name": "trust_remote_code",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "trust_remote_code"
+          },
+          "link": null
+        },
+        {
+          "name": "local_files_only",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "local_files_only"
+          },
+          "link": null
+        },
+        {
+          "name": "low_cpu_mem_usage",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "low_cpu_mem_usage"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pipeline",
+          "type": "ZIMAGE_PIPELINE",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui_zimage_sdnq"
+      },
+      "widgets_values": [
+        "Z-Image-Turbo-SDNQ-int8",
+        "q8",
+        "auto",
+        "auto",
+        "auto",
+        false,
+        true,
+        true
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        -520,
+        40
+      ],
+      "size": [
+        320,
+        180
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "example.png"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "ZImageSDNQSamplerI2I",
+      "pos": [
+        -40,
+        -40
+      ],
+      "size": [
+        340,
+        260
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pipeline",
+          "type": "ZIMAGE_PIPELINE",
+          "link": 1
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 2
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": null
+        },
+        {
+          "name": "negative_prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "negative_prompt"
+          },
+          "link": null
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "name": "guidance_scale",
+          "type": "FLOAT",
+          "widget": {
+            "name": "guidance_scale"
+          },
+          "link": null
+        },
+        {
+          "name": "strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "strength"
+          },
+          "link": null
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "name": "num_images",
+          "type": "INT",
+          "widget": {
+            "name": "num_images"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui_zimage_sdnq"
+      },
+      "widgets_values": [
+        "Watercolor landscape painting, textured paper, loose brush strokes, soft gradients, dreamy light.",
+        "",
+        8,
+        2,
+        0.8,
+        0,
+        1
+      ]
+    },
+    {
+      "id": 4,
+      "type": "PreviewImage",
+      "pos": [
+        320,
+        0
+      ],
+      "size": [
+        320,
+        240
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 3
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "cnr_id": "comfy-core"
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      3,
+      0,
+      "ZIMAGE_PIPELINE"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      1,
+      "IMAGE"
+    ],
+    [
+      3,
+      3,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "frontendVersion": "1.29.1"
+  },
+  "version": 0.4
+}
