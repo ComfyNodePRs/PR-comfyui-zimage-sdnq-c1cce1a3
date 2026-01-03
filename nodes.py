@@ -212,6 +212,19 @@ def _make_generator(device: torch.device, seed: int) -> torch.Generator:
     return generator.manual_seed(seed)
 
 
+def _resolve_seed(seed: int) -> int:
+    if seed < 0:
+        return random.randint(0, _MAX_SEED)
+    return seed
+
+
+def _images_from_result(result: Any) -> list:
+    images = result.images
+    if not isinstance(images, list):
+        raise RuntimeError("Pipeline did not return a list of PIL images.")
+    return images
+
+
 def _load_midas_model(model_name: str, device: torch.device) -> Tuple[torch.nn.Module, Callable]:
     cache_key = (model_name, str(device))
     cached = _DEPTH_CACHE.get(cache_key)
@@ -985,8 +998,7 @@ class ZImageSDNQSamplerT2I:
         pipe = pipeline["pipeline"]
         device = pipeline.get("device", torch.device("cpu"))
 
-        if seed < 0:
-            seed = random.randint(0, _MAX_SEED)
+        seed = _resolve_seed(seed)
         generator = _make_generator(device, seed)
 
         result = pipe(
@@ -1002,10 +1014,7 @@ class ZImageSDNQSamplerT2I:
             return_dict=True,
             comfyui_progressbar=True,
         )
-        images = result.images
-        if not isinstance(images, list):
-            raise RuntimeError("Pipeline did not return a list of PIL images.")
-        return (pil_to_comfy(images),)
+        return (pil_to_comfy(_images_from_result(result)),)
 
 
 class ZImageSDNQSamplerI2I:
@@ -1057,8 +1066,7 @@ class ZImageSDNQSamplerI2I:
         height = image_tensor.shape[2]
         width = image_tensor.shape[3]
 
-        if seed < 0:
-            seed = random.randint(0, _MAX_SEED)
+        seed = _resolve_seed(seed)
         generator = _make_generator(device, seed)
 
         result = pipe(
@@ -1076,10 +1084,7 @@ class ZImageSDNQSamplerI2I:
             return_dict=True,
             comfyui_progressbar=True,
         )
-        images = result.images
-        if not isinstance(images, list):
-            raise RuntimeError("Pipeline did not return a list of PIL images.")
-        return (pil_to_comfy(images),)
+        return (pil_to_comfy(_images_from_result(result)),)
 
 
 class ZImageSDNQSamplerInpaint:
@@ -1134,8 +1139,7 @@ class ZImageSDNQSamplerInpaint:
         height = image_tensor.shape[2]
         width = image_tensor.shape[3]
 
-        if seed < 0:
-            seed = random.randint(0, _MAX_SEED)
+        seed = _resolve_seed(seed)
         generator = _make_generator(device, seed)
 
         result = pipe(
@@ -1154,10 +1158,7 @@ class ZImageSDNQSamplerInpaint:
             return_dict=True,
             comfyui_progressbar=True,
         )
-        images = result.images
-        if not isinstance(images, list):
-            raise RuntimeError("Pipeline did not return a list of PIL images.")
-        return (pil_to_comfy(images),)
+        return (pil_to_comfy(_images_from_result(result)),)
 
 
 class ZImageSDNQSamplerControl:
@@ -1230,8 +1231,7 @@ class ZImageSDNQSamplerControl:
             height = control_tensor.shape[2]
             width = control_tensor.shape[3]
 
-        if seed < 0:
-            seed = random.randint(0, _MAX_SEED)
+        seed = _resolve_seed(seed)
         generator = _make_generator(device, seed)
 
         result = pipe(
@@ -1252,10 +1252,7 @@ class ZImageSDNQSamplerControl:
             return_dict=True,
             comfyui_progressbar=True,
         )
-        images = result.images
-        if not isinstance(images, list):
-            raise RuntimeError("Pipeline did not return a list of PIL images.")
-        return (pil_to_comfy(images),)
+        return (pil_to_comfy(_images_from_result(result)),)
 
 
 class ZImageSDNQCannyPreprocess:
