@@ -337,6 +337,7 @@ def _pad_lora_weight(weight: torch.Tensor, target_rank: int, dim: int) -> torch.
 def _normalize_lora_state(
     state_dict: Dict[str, torch.Tensor],
     metadata: Dict[str, str],
+    target_rank: Optional[int] = None,
 ) -> Tuple[Dict[str, torch.Tensor], int]:
     normalized = dict(state_dict)
     alpha_map: Dict[str, float] = {}
@@ -349,8 +350,11 @@ def _normalize_lora_state(
     rank_map = _collect_lora_ranks(normalized)
     ranks = sorted(set(rank_map.values()))
     max_rank = max(ranks)
+    if target_rank is not None and target_rank < max_rank:
+        raise ValueError(f"LoRA rank {max_rank} exceeds existing adapter rank {target_rank}")
+    used_rank = target_rank or max_rank
     if len(ranks) > 1:
-        _log_info(f"LoRA has mixed ranks {ranks}; padding to {max_rank}")
+        _log_info(f"LoRA has mixed ranks {ranks}; padding to {used_rank}")
 
     metadata_alpha = _extract_metadata_alpha(metadata)
     if metadata_alpha is not None and not alpha_map:
@@ -366,14 +370,22 @@ def _normalize_lora_state(
         up_key = f"{base}.lora_up.weight"
 
         if down_key in normalized:
-            normalized[down_key] = _pad_lora_weight(normalized[down_key], max_rank, dim=0)
+            normalized[down_key] = _pad_lora_weight(normalized[down_key], used_rank, dim=0)
         if up_key in normalized:
-            up_weight = _pad_lora_weight(normalized[up_key], max_rank, dim=1)
+            up_weight = _pad_lora_weight(normalized[up_key], used_rank, dim=1)
             if scale != 1.0:
                 up_weight = up_weight * scale
             normalized[up_key] = up_weight
 
-    return normalized, max_rank
+    return normalized, used_rank
+
+
+def _reset_lora_network(network: torch.nn.Module) -> None:
+    with torch.no_grad():
+        for module in network.modules():
+            if hasattr(module, "lora_down") and hasattr(module, "lora_up"):
+                module.lora_down.weight.zero_()
+                module.lora_up.weight.zero_()
 
 
 def _apply_lora(
@@ -381,6 +393,7 @@ def _apply_lora(
     state_key: str,
     lora_source: str,
     strength: float,
+    replace_existing: bool,
 ) -> Dict[str, Any]:
     from .zimage.lora.lora_utils import convert_peft_lora_to_kohya_lora, create_network
 
@@ -395,10 +408,6 @@ def _apply_lora(
         prev_state["strength"] = strength
         return pipeline_bundle
 
-    if prev_state:
-        prev_state["network"].set_multiplier(0.0)
-        lora_states[state_key] = None
-
     if not lora_path or strength == 0:
         lora_states[state_key] = None
         return pipeline_bundle
@@ -412,8 +421,39 @@ def _apply_lora(
     else:
         converted = convert_peft_lora_to_kohya_lora(state_dict)
 
-    converted, lora_rank = _normalize_lora_state(converted, metadata)
+    incoming_rank = max(_collect_lora_ranks(converted).values())
     has_text_encoder = any("lora_te" in key for key in converted)
+
+    if replace_existing and prev_state:
+        existing_rank = prev_state.get("rank")
+        if existing_rank and incoming_rank <= existing_rank:
+            converted, _ = _normalize_lora_state(converted, metadata, target_rank=existing_rank)
+            network = prev_state["network"]
+            _reset_lora_network(network)
+            info = network.load_state_dict(converted, strict=False)
+            if info.missing_keys:
+                _log_info(f"LoRA missing keys: {len(info.missing_keys)}")
+            if info.unexpected_keys:
+                _log_info(f"LoRA unexpected keys: {len(info.unexpected_keys)}")
+            network.set_multiplier(strength)
+            lora_states[state_key] = {
+                "path": lora_path,
+                "strength": strength,
+                "network": network,
+                "rank": existing_rank,
+            }
+            _log_info(f"Reused LoRA adapter (rank={existing_rank})")
+            return pipeline_bundle
+        if existing_rank:
+            _log_info(
+                f"LoRA rank {incoming_rank} exceeds existing adapter rank {existing_rank}; creating a new adapter."
+            )
+
+    if prev_state:
+        prev_state["network"].set_multiplier(0.0)
+        lora_states[state_key] = None
+
+    converted, lora_rank = _normalize_lora_state(converted, metadata)
 
     pipeline = pipeline_bundle["pipeline"]
     network = create_network(
@@ -440,6 +480,7 @@ def _apply_lora(
         "path": lora_path,
         "strength": strength,
         "network": network,
+        "rank": lora_rank,
     }
     return pipeline_bundle
 
@@ -964,6 +1005,7 @@ class ZImageSDNQLoRAApply:
                 ),
                 "strength": ("FLOAT", {"default": 1.0, "min": -5.0, "max": 5.0, "step": 0.05}),
                 "enabled": ("BOOLEAN", {"default": True}),
+                "replace_existing": ("BOOLEAN", {"default": True}),
             },
             "optional": {
                 "lora_source_custom": (
@@ -984,12 +1026,19 @@ class ZImageSDNQLoRAApply:
         lora_name: str,
         strength: float,
         enabled: bool,
+        replace_existing: bool,
         lora_source_custom: Optional[str] = None,
     ):
         if not enabled:
             strength = 0.0
         lora_source = _resolve_lora_selection(lora_name, lora_source_custom)
-        pipeline = _apply_lora(pipeline, self._state_key, lora_source, strength)
+        pipeline = _apply_lora(
+            pipeline,
+            self._state_key,
+            lora_source,
+            strength,
+            replace_existing,
+        )
         return (pipeline,)
 
 
@@ -1011,6 +1060,7 @@ class ZImageSDNQControlLoRAApply:
                 ),
                 "strength": ("FLOAT", {"default": 1.0, "min": -5.0, "max": 5.0, "step": 0.05}),
                 "enabled": ("BOOLEAN", {"default": True}),
+                "replace_existing": ("BOOLEAN", {"default": True}),
             },
             "optional": {
                 "lora_source_custom": (
@@ -1031,12 +1081,19 @@ class ZImageSDNQControlLoRAApply:
         lora_name: str,
         strength: float,
         enabled: bool,
+        replace_existing: bool,
         lora_source_custom: Optional[str] = None,
     ):
         if not enabled:
             strength = 0.0
         lora_source = _resolve_lora_selection(lora_name, lora_source_custom)
-        pipeline = _apply_lora(pipeline, self._state_key, lora_source, strength)
+        pipeline = _apply_lora(
+            pipeline,
+            self._state_key,
+            lora_source,
+            strength,
+            replace_existing,
+        )
         return (pipeline,)
 
 
@@ -1186,6 +1243,7 @@ class ZImageSDNQSamplerInpaint:
                 "negative_prompt": ("STRING", {"default": "", "multiline": True}),
                 "steps": ("INT", {"default": 8, "min": 1, "max": 100}),
                 "guidance_scale": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 20.0, "step": 0.1}),
+                "control_context_scale": ("FLOAT", {"default": 0.8, "min": 0.0, "max": 2.0, "step": 0.05}),
                 "strength": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 1.0, "step": 0.01}),
                 "seed": (
                     "INT",
@@ -1197,6 +1255,9 @@ class ZImageSDNQSamplerInpaint:
                     },
                 ),
                 "num_images": ("INT", {"default": 1, "min": 1, "max": 8}),
+            },
+            "optional": {
+                "control_image": ("IMAGE",),
             }
         }
 
@@ -1214,15 +1275,20 @@ class ZImageSDNQSamplerInpaint:
         negative_prompt: str,
         steps: int,
         guidance_scale: float,
+        control_context_scale: float,
         strength: float,
         seed: int,
         num_images: int,
+        control_image: Optional[torch.Tensor] = None,
     ):
         pipe = pipeline["pipeline"]
         device = pipeline.get("device", torch.device("cpu"))
 
         image_tensor = comfy_image_to_torch(image).to(device=device)
         mask_tensor = comfy_mask_to_torch(mask).to(device=device)
+        control_tensor = None
+        if control_image is not None:
+            control_tensor = comfy_image_to_torch(control_image).to(device=device)
         height = image_tensor.shape[2]
         width = image_tensor.shape[3]
 
@@ -1234,6 +1300,8 @@ class ZImageSDNQSamplerInpaint:
             negative_prompt=negative_prompt if negative_prompt else None,
             image=image_tensor,
             mask_image=mask_tensor,
+            control_image=control_tensor,
+            control_context_scale=control_context_scale,
             num_inference_steps=steps,
             width=width,
             height=height,
@@ -1342,6 +1410,51 @@ class ZImageSDNQSamplerControl:
         return (pil_to_comfy(_images_from_result(result)),)
 
 
+class ZImageSDNQClearCaches:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "clear_torch_cache": ("BOOLEAN", {"default": True}),
+                "clear_pipeline_cache": ("BOOLEAN", {"default": False}),
+                "clear_control_pipeline_cache": ("BOOLEAN", {"default": False}),
+            },
+            "optional": {
+                "pipeline": ("ZIMAGE_PIPELINE",),
+                "control_pipeline": ("ZIMAGE_CONTROL_PIPELINE",),
+            },
+        }
+
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("image",)
+    FUNCTION = "clear"
+    CATEGORY = "ZImage SDNQ/Utilities"
+
+    def clear(
+        self,
+        image: torch.Tensor,
+        clear_torch_cache: bool,
+        clear_pipeline_cache: bool,
+        clear_control_pipeline_cache: bool,
+        pipeline: Optional[Dict[str, Any]] = None,
+        control_pipeline: Optional[Dict[str, Any]] = None,
+    ):
+        del pipeline
+        del control_pipeline
+        gc.collect()
+        if clear_pipeline_cache:
+            _clear_cached_pipeline()
+        if clear_control_pipeline_cache:
+            _clear_cached_control_pipeline()
+        if clear_torch_cache:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            if torch.backends.mps.is_available():
+                torch.mps.empty_cache()
+        return (image,)
+
+
 class ZImageSDNQCannyPreprocess:
     @classmethod
     def INPUT_TYPES(cls):
@@ -1421,6 +1534,7 @@ NODE_CLASS_MAPPINGS = {
     "ZImageSDNQSamplerI2I": ZImageSDNQSamplerI2I,
     "ZImageSDNQSamplerInpaint": ZImageSDNQSamplerInpaint,
     "ZImageSDNQSamplerControl": ZImageSDNQSamplerControl,
+    "ZImageSDNQClearCaches": ZImageSDNQClearCaches,
     "ZImageSDNQCannyPreprocess": ZImageSDNQCannyPreprocess,
     "ZImageSDNQDepthPreprocess": ZImageSDNQDepthPreprocess,
 }
@@ -1434,6 +1548,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "ZImageSDNQSamplerI2I": "ZImage SDNQ I2I Sampler",
     "ZImageSDNQSamplerInpaint": "ZImage SDNQ Inpaint Sampler",
     "ZImageSDNQSamplerControl": "ZImage SDNQ Control Sampler",
+    "ZImageSDNQClearCaches": "ZImage SDNQ Clear Caches",
     "ZImageSDNQCannyPreprocess": "ZImage SDNQ Canny Preprocess",
     "ZImageSDNQDepthPreprocess": "ZImage SDNQ Depth Preprocess",
 }
