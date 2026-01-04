@@ -2,7 +2,7 @@
   "id": "9ef20c88-b18a-459b-8ec4-caa8a05899cf",
   "revision": 0,
   "last_node_id": 5,
-  "last_link_id": 4,
+  "last_link_id": 5,
   "nodes": [
     {
       "id": 1,
@@ -259,6 +259,11 @@
           "link": 3
         },
         {
+          "name": "control_image",
+          "type": "IMAGE",
+          "link": 5
+        },
+        {
           "name": "prompt",
           "type": "STRING",
           "widget": {
@@ -287,6 +292,14 @@
           "type": "FLOAT",
           "widget": {
             "name": "guidance_scale"
+          },
+          "link": null
+        },
+        {
+          "name": "control_context_scale",
+          "type": "FLOAT",
+          "widget": {
+            "name": "control_context_scale"
           },
           "link": null
         },
@@ -331,8 +344,9 @@
         "Add a small wooden cabin with warm glowing windows near the center of the scene.",
         "",
         8,
-        2,
-        1,
+        0,
+        0.8,
+        0.7,
         0,
         1
       ]
@@ -395,6 +409,14 @@
       0,
       5,
       0,
+      "IMAGE"
+    ],
+    [
+      5,
+      2,
+      0,
+      4,
+      3,
       "IMAGE"
     ]
   ],

@@ -2,7 +2,7 @@
   "id": "18fed7c5-8a3b-4f69-b1d7-7f7e8c5dcb57",
   "revision": 0,
   "last_node_id": 13,
-  "last_link_id": 13,
+  "last_link_id": 15,
   "nodes": [
     {
       "id": 1,
@@ -630,6 +630,11 @@
           "link": 8
         },
         {
+          "name": "control_image",
+          "type": "IMAGE",
+          "link": 14
+        },
+        {
           "name": "prompt",
           "type": "STRING",
           "widget": {
@@ -658,6 +663,14 @@
           "type": "FLOAT",
           "widget": {
             "name": "guidance_scale"
+          },
+          "link": null
+        },
+        {
+          "name": "control_context_scale",
+          "type": "FLOAT",
+          "widget": {
+            "name": "control_context_scale"
           },
           "link": null
         },
@@ -702,8 +715,9 @@
         "Add a small wooden cabin with warm glowing windows near the center of the scene.",
         "",
         8,
-        2,
-        1,
+        0,
+        0.8,
+        0.7,
         0,
         1
       ]
@@ -735,60 +749,6 @@
       }
     },
     {
-      "id": 11,
-      "type": "ZImageSDNQCannyPreprocess",
-      "pos": [
-        -90,
-        520
-      ],
-      "size": [
-        320,
-        140
-      ],
-      "flags": {},
-      "order": 10,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "image",
-          "type": "IMAGE",
-          "link": 10
-        },
-        {
-          "name": "low_threshold",
-          "type": "FLOAT",
-          "widget": {
-            "name": "low_threshold"
-          },
-          "link": null
-        },
-        {
-          "name": "high_threshold",
-          "type": "FLOAT",
-          "widget": {
-            "name": "high_threshold"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "name": "image",
-          "type": "IMAGE",
-          "links": [
-            11
-          ]
-        }
-      ],
-      "properties": {
-        "cnr_id": "comfyui_zimage_sdnq"
-      },
-      "widgets_values": [
-        0.35,
-        0.75
-      ]
-    },
-    {
       "id": 12,
       "type": "ZImageSDNQSamplerControl",
       "pos": [
@@ -811,7 +771,7 @@
         {
           "name": "control_image",
           "type": "IMAGE",
-          "link": 11
+          "link": 15
         },
         {
           "name": "prompt",
@@ -894,8 +854,8 @@
         "A stormy mountain valley at dusk, dramatic clouds, moody lighting, reflections on wet ground, cinematic.",
         "",
         8,
-        2,
-        1,
+        0,
+        0.8,
         0.7,
         0,
         1
@@ -1002,22 +962,6 @@
       "IMAGE"
     ],
     [
-      10,
-      4,
-      0,
-      11,
-      0,
-      "IMAGE"
-    ],
-    [
-      11,
-      11,
-      0,
-      12,
-      1,
-      "IMAGE"
-    ],
-    [
       12,
       8,
       0,
@@ -1031,6 +975,22 @@
       0,
       13,
       0,
+      "IMAGE"
+    ],
+    [
+      14,
+      4,
+      0,
+      9,
+      3,
+      "IMAGE"
+    ],
+    [
+      15,
+      4,
+      0,
+      12,
+      1,
       "IMAGE"
     ]
   ],

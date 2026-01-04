@@ -2,7 +2,7 @@
   "id": "88ed1f75-07ed-4b4c-9169-088d5f59d4a4",
   "revision": 0,
   "last_node_id": 5,
-  "last_link_id": 4,
+  "last_link_id": 5,
   "nodes": [
     {
       "id": 1,
@@ -180,60 +180,6 @@
       ]
     },
     {
-      "id": 3,
-      "type": "ZImageSDNQCannyPreprocess",
-      "pos": [
-        -40,
-        40
-      ],
-      "size": [
-        320,
-        140
-      ],
-      "flags": {},
-      "order": 2,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "image",
-          "type": "IMAGE",
-          "link": 2
-        },
-        {
-          "name": "low_threshold",
-          "type": "FLOAT",
-          "widget": {
-            "name": "low_threshold"
-          },
-          "link": null
-        },
-        {
-          "name": "high_threshold",
-          "type": "FLOAT",
-          "widget": {
-            "name": "high_threshold"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "name": "image",
-          "type": "IMAGE",
-          "links": [
-            3
-          ]
-        }
-      ],
-      "properties": {
-        "cnr_id": "comfyui_zimage_sdnq"
-      },
-      "widgets_values": [
-        0.35,
-        0.75
-      ]
-    },
-    {
       "id": 4,
       "type": "ZImageSDNQSamplerControl",
       "pos": [
@@ -256,7 +202,7 @@
         {
           "name": "control_image",
           "type": "IMAGE",
-          "link": 3
+          "link": 5
         },
         {
           "name": "prompt",
@@ -339,8 +285,8 @@
         "A stormy mountain valley at dusk, dramatic clouds, moody lighting, reflections on wet ground, cinematic.",
         "",
         8,
-        2,
-        1,
+        0,
+        0.8,
         0.7,
         0,
         1
@@ -383,27 +329,19 @@
       "ZIMAGE_CONTROL_PIPELINE"
     ],
     [
-      2,
-      2,
-      0,
-      3,
-      0,
-      "IMAGE"
-    ],
-    [
-      3,
-      3,
-      0,
-      4,
-      1,
-      "IMAGE"
-    ],
-    [
       4,
       4,
       0,
       5,
       0,
+      "IMAGE"
+    ],
+    [
+      5,
+      2,
+      0,
+      4,
+      1,
       "IMAGE"
     ]
   ],
